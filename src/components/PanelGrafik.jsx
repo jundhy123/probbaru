@@ -23,6 +23,41 @@ const whiteBackgroundPlugin = {
   },
 };
 
+const MAX_DOUGHNUT_SLICES = 10;
+
+function buildDoughnutSeries(rows, colIdx, colType, colName) {
+  if (colType === 'numerik') {
+    const vals = extractNumericColumn(rows, colIdx);
+    const freq = tabelFrekuensi(vals, 'numerik').filter((f) => f.frekuensi > 0);
+    const isBinned = freq.some((f) => f.batasBawah !== undefined);
+    return {
+      slices: freq,
+      defaultTitle: `Proporsi Distribusi ${colName}`,
+      subtitle: isBinned ? `Dikelompokkan ke dalam ${freq.length} interval kelas` : '',
+    };
+  }
+
+  const vals = extractCategoricalColumn(rows, colIdx);
+  const freq = tabelFrekuensi(vals, 'kategorik');
+  if (freq.length <= MAX_DOUGHNUT_SLICES) {
+    return {
+      slices: freq,
+      defaultTitle: `Proporsi Kategori ${colName}`,
+      subtitle: '',
+    };
+  }
+
+  const topCount = MAX_DOUGHNUT_SLICES - 1;
+  const topSlices = freq.slice(0, topCount);
+  const otherFreq = freq.slice(topCount).reduce((sum, item) => sum + item.frekuensi, 0);
+
+  return {
+    slices: [...topSlices, { label: 'Lainnya', frekuensi: otherFreq }],
+    defaultTitle: `Proporsi Kategori ${colName}`,
+    subtitle: `Menampilkan ${topCount} kategori teratas + Lainnya (dari ${freq.length} kategori)`,
+  };
+}
+
 export default function PanelGrafik() {
   const { columns, types, rows, triggerDownloadModal, showToast } = useData();
 
@@ -199,23 +234,28 @@ export default function PanelGrafik() {
     }
 
     // Pie / Doughnut
-    const vals = extractCategoricalColumn(rows, safeX);
-    const freq = tabelFrekuensi(vals, 'kategorik');
+    const { slices, defaultTitle, subtitle } = buildDoughnutSeries(
+      rows,
+      safeX,
+      types[safeX],
+      columns[safeX]
+    );
     return {
       type: 'doughnut',
       data: {
-        labels: freq.map((f) => f.label),
+        labels: slices.map((f) => f.label),
         datasets: [
           {
             label: columns[safeX],
-            data: freq.map((f) => f.frekuensi),
-            backgroundColor: freq.map((_, i) => palette[i % palette.length]),
+            data: slices.map((f) => f.frekuensi),
+            backgroundColor: slices.map((_, i) => palette[i % palette.length]),
             borderColor: '#ffffff',
             borderWidth: 2,
           },
         ],
       },
-      defaultTitle: `Proporsi Kategori ${columns[safeX]}`,
+      defaultTitle,
+      subtitle: slices.length ? subtitle : 'Tidak ada data valid untuk ditampilkan.',
       hideAxes: true,
     };
   }, [chartType, rows, columns, types, safeX, safeY, paletteKey]);
@@ -241,7 +281,25 @@ export default function PanelGrafik() {
           legend: {
             display: showLegend,
             position: 'top',
+            labels: {
+              boxWidth: 14,
+              padding: 12,
+            },
           },
+          tooltip:
+            chartConfig.type === 'doughnut'
+              ? {
+                  callbacks: {
+                    label: (context) => {
+                      const val = Number(context.parsed) || 0;
+                      const dataArr = context.dataset?.data || [];
+                      const total = dataArr.reduce((sum, n) => sum + Number(n || 0), 0);
+                      const pct = total > 0 ? ((val / total) * 100).toFixed(1) : '0.0';
+                      return ` ${context.label}: ${val} (${pct}%)`;
+                    },
+                  },
+                }
+              : {},
           title: {
             display: true,
             text: titleText,
